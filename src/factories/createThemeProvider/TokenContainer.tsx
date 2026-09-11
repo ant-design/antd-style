@@ -1,4 +1,6 @@
-import { ReactElement, useMemo } from 'react';
+import { ReactElement, useContext, useMemo } from 'react';
+
+import { ConfigProvider } from 'antd';
 
 import { serializeCSS } from '@/core';
 import { useAntdTheme, useThemeMode } from '@/hooks';
@@ -65,13 +67,25 @@ const TokenContainer: <T, S>(props: TokenContainerProps<T, S>) => ReactElement |
     [customStylish, antdStylish],
   );
 
-  const theme: Theme = {
-    ...token,
-    ...(customToken as any),
-    stylish: stylish as any,
-    ...themeState,
-    prefixCls,
-  };
+  // Expose iconPrefixCls alongside prefixCls so useTheme() can return the
+  // emotion theme as-is when both prefixes match, instead of re-spreading it.
+  const { iconPrefixCls } = useContext(ConfigProvider.ConfigContext);
+
+  // The theme object feeds emotion's ThemeProvider. Building it inline creates a
+  // fresh identity on every render, which invalidates the useMemo(...) calls in
+  // every downstream useStyles() consumer (each style factory re-runs and every
+  // css`` block gets re-serialized). Memoize it so the identity is stable.
+  const theme = useMemo<Theme>(
+    () => ({
+      ...token,
+      ...(customToken as any),
+      stylish: stylish as any,
+      ...themeState,
+      prefixCls,
+      iconPrefixCls,
+    }),
+    [token, customToken, stylish, themeState, prefixCls, iconPrefixCls],
+  );
 
   return <StyledThemeProvider theme={theme}>{children}</StyledThemeProvider>;
 };
