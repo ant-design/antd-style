@@ -195,6 +195,21 @@ describe('createStyles', () => {
 
       expect(container.firstChild).toHaveStyle({ backgroundColor: '#f5f5f5' });
     });
+
+    it('cx ignores null and falsy arguments without throwing', () => {
+      const useStyles = createStyles(({ cx }) => ({
+        container: cx('foo', null, undefined, false, 'bar'),
+      }));
+
+      const App = () => {
+        const { styles } = useStyles();
+        return <div className={styles.container}>content</div>;
+      };
+
+      const { container } = render(<App />);
+
+      expect(container.firstChild).toHaveClass('foo', 'bar');
+    });
   });
 
   describe('theme 对象使用', () => {
