@@ -21,4 +21,11 @@ describe('isReactCssResult', () => {
     });
     expect(result).toBeTruthy();
   });
+
+  it('should return false for null and non-object values', () => {
+    expect(isReactCssResult(null)).toBe(false);
+    expect(isReactCssResult(undefined)).toBe(false);
+    expect(isReactCssResult('class-name')).toBe(false);
+    expect(isReactCssResult(false)).toBe(false);
+  });
 });

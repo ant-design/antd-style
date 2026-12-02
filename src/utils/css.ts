@@ -6,7 +6,11 @@ import { getRegisteredStyles, RegisteredCache } from '@emotion/utils';
  * @param params
  */
 export const isReactCssResult = (params: any) =>
-  typeof params === 'object' && 'styles' in params && 'name' in params && 'toString' in params;
+  typeof params === 'object' &&
+  params !== null &&
+  'styles' in params &&
+  'name' in params &&
+  'toString' in params;
 
 // copied from https://github.com/emotion-js/emotion/blob/main/packages/css/src/create-instance.js#L125
 export const classnames = (args: any) => {
