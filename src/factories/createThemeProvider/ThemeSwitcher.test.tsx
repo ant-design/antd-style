@@ -1,5 +1,6 @@
-import { fireEvent, render } from '@testing-library/react';
-import { vi } from 'vitest';
+import { act, fireEvent, render } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeModeContext } from '@/context';
 import { useTheme } from '@/functions';
@@ -89,5 +90,113 @@ describe('<ThemeSwitcher />', () => {
     const radioElement = getByText('theme-mode-dark');
     fireEvent.click(radioElement);
     expect(onThemeModeChange).toHaveBeenCalledWith('dark');
+  });
+});
+
+describe('<ThemeSwitcher /> first frame appearance', () => {
+  type MediaListener = (event: { matches: boolean }) => void;
+
+  /** 可切换的系统偏好：mock window.matchMedia，返回控制句柄 */
+  function mockSystemDark(initialDark: boolean) {
+    const listeners = new Set<MediaListener>();
+    const state = { matches: initialDark };
+    const mediaQuery = {
+      get matches() {
+        return state.matches;
+      },
+      media: '(prefers-color-scheme: dark)',
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn((_: string, listener: MediaListener) => listeners.add(listener)),
+      removeEventListener: vi.fn((_: string, listener: MediaListener) =>
+        listeners.delete(listener),
+      ),
+      dispatchEvent: vi.fn(),
+    };
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn(() => mediaQuery),
+    });
+    return {
+      setDark(dark: boolean) {
+        state.matches = dark;
+        act(() => {
+          listeners.forEach((listener) => listener({ matches: dark }));
+        });
+      },
+      listeners,
+    };
+  }
+
+  const AppearanceProbe = () => {
+    const { appearance, browserPrefers, themeMode } = useThemeMode();
+    return (
+      <div data-testid="probe">
+        {appearance}|{browserPrefers}|{themeMode}
+      </div>
+    );
+  };
+
+  const ProbeComponent = (props: Partial<ThemeSwitcherProps>) => (
+    <ThemeModeContext.Provider value={mockUseTheme}>
+      <ThemeSwitcher {...props} useTheme={useTheme}>
+        <AppearanceProbe />
+      </ThemeSwitcher>
+    </ThemeModeContext.Provider>
+  );
+
+  afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  });
+
+  it('defaultThemeMode="auto" + 系统深色：首帧即 dark（不依赖 setTimeout）', () => {
+    mockSystemDark(true);
+    const { getByTestId } = render(<ProbeComponent defaultThemeMode="auto" />);
+    expect(getByTestId('probe').textContent).toBe('dark|dark|auto');
+  });
+
+  it('themeMode="dark"：首帧即 dark', () => {
+    mockSystemDark(false);
+    const { getByTestId } = render(<ProbeComponent themeMode="dark" />);
+    expect(getByTestId('probe').textContent).toBe('dark|light|dark');
+  });
+
+  it('themeMode="auto"：系统主题切换后 appearance 跟随', () => {
+    const system = mockSystemDark(true);
+    const { getByTestId } = render(<ProbeComponent themeMode="auto" />);
+    expect(getByTestId('probe').textContent).toBe('dark|dark|auto');
+
+    system.setDark(false);
+    expect(getByTestId('probe').textContent).toBe('light|light|auto');
+
+    system.setDark(true);
+    expect(getByTestId('probe').textContent).toBe('dark|dark|auto');
+  });
+
+  it('显式 appearance 优先于 themeMode 与系统偏好', () => {
+    mockSystemDark(true);
+    const { getByTestId } = render(<ProbeComponent appearance="light" themeMode="dark" />);
+    expect(getByTestId('probe').textContent).toBe('light|dark|dark');
+  });
+
+  it('服务端渲染（SSR）首屏不读取系统偏好，避免水合不一致', () => {
+    mockSystemDark(true);
+    const html = renderToString(<ProbeComponent defaultThemeMode="auto" />);
+    // SSR 使用 getServerSnapshot（light）；客户端首帧会同步拿到 dark
+    const text = html.replace(/<!-- -->/g, '');
+    expect(text).toContain('light|light|auto');
   });
 });

@@ -1,4 +1,4 @@
-import { FC, memo, ReactNode, useLayoutEffect, useState } from 'react';
+import { FC, memo, ReactNode, useLayoutEffect, useSyncExternalStore } from 'react';
 import useMergeValue from 'use-merge-value';
 
 import { ThemeModeContext } from '@/context';
@@ -6,66 +6,45 @@ import { BrowserPrefers, ThemeAppearance, ThemeMode, UseTheme } from '@/types';
 import { matchBrowserPrefers } from '@/utils/matchBrowserPrefers';
 import { safeStartTransition } from '@/utils/safeStartTransition';
 
-let darkThemeMatch: MediaQueryList;
+const getBrowserPrefers = (): BrowserPrefers =>
+  matchBrowserPrefers('dark')?.matches ? 'dark' : 'light';
+
+const getServerBrowserPrefers = (): BrowserPrefers => 'light';
+
+const subscribeBrowserPrefers = (onChange: () => void) => {
+  const mediaQuery = matchBrowserPrefers('dark');
+  mediaQuery.addEventListener('change', onChange);
+  return () => mediaQuery.removeEventListener('change', onChange);
+};
 
 const ThemeObserver: FC<{
   themeMode: ThemeMode;
   setAppearance: (value: ThemeAppearance) => void;
-  setBrowserPrefers: (value: BrowserPrefers) => void;
-}> = ({ themeMode, setAppearance, setBrowserPrefers }) => {
-  const matchBrowserTheme = () => {
-    safeStartTransition(() => {
-      if (matchBrowserPrefers('dark').matches) {
-        setAppearance('dark');
-      } else {
-        setAppearance('light');
-      }
-    });
-  };
-
-  const updateBrowserTheme = () => {
-    safeStartTransition(() => {
-      if (matchBrowserPrefers('dark').matches) {
-        setBrowserPrefers('dark');
-      } else {
-        setBrowserPrefers('light');
-      }
-    });
-  };
-
+}> = ({ themeMode, setAppearance }) => {
   // 自动监听系统主题变更
   useLayoutEffect(() => {
     // 如果不是自动，就明确设定亮暗色
     if (themeMode !== 'auto') {
-      safeStartTransition(() => {
-        setAppearance(themeMode);
-      });
+      setAppearance(themeMode);
       return;
     }
-    // 如果是自动的话，则去做一次匹配，并开始监听
-    setTimeout(matchBrowserTheme, 1);
 
-    if (!darkThemeMatch) {
-      darkThemeMatch = matchBrowserPrefers('dark');
-    }
-    darkThemeMatch.addEventListener('change', matchBrowserTheme);
+    // 首次匹配必须同步执行（layout effect 在浏览器绘制前 flush），
+    // 否则会先按初始 appearance 渲染一帧、再切到系统明暗
+    setAppearance(matchBrowserPrefers('dark').matches ? 'dark' : 'light');
+
+    const mediaQuery = matchBrowserPrefers('dark');
+    const onChange = () => {
+      safeStartTransition(() => {
+        setAppearance(matchBrowserPrefers('dark').matches ? 'dark' : 'light');
+      });
+    };
+    mediaQuery.addEventListener('change', onChange);
 
     return () => {
-      darkThemeMatch.removeEventListener('change', matchBrowserTheme);
+      mediaQuery.removeEventListener('change', onChange);
     };
   }, [themeMode]);
-
-  useLayoutEffect(() => {
-    if (!darkThemeMatch) {
-      darkThemeMatch = matchBrowserPrefers('dark');
-    }
-
-    darkThemeMatch.addEventListener('change', updateBrowserTheme);
-
-    return () => {
-      darkThemeMatch.removeEventListener('change', updateBrowserTheme);
-    };
-  }, []);
 
   return null;
 };
@@ -110,15 +89,24 @@ const ThemeSwitcher: FC<ThemeSwitcherProps> = memo(
       onChange: (v) => onThemeModeChange?.(v),
     });
 
-    const [appearance, setAppearance] = useMergeValue<ThemeAppearance>('light', {
+    const browserPrefers = useSyncExternalStore(
+      subscribeBrowserPrefers,
+      getBrowserPrefers,
+      getServerBrowserPrefers,
+    );
+
+    // 首帧就解析出最终 appearance：显式/默认 appearance > 显式 themeMode > 系统偏好。
+    // 不能一律从 'light' 起步再等 ThemeObserver 去改 —— 那样深色首屏会先白一帧。
+    const initialAppearance: ThemeAppearance =
+      appearanceProp ??
+      defaultAppearance ??
+      (themeMode === 'auto' ? browserPrefers : themeMode ?? upperAppearance);
+
+    const [appearance, setAppearance] = useMergeValue<ThemeAppearance>(initialAppearance, {
       value: appearanceProp,
-      defaultValue: defaultAppearance ?? upperAppearance,
+      defaultValue: initialAppearance,
       onChange: (v) => onAppearanceChange?.(v),
     });
-
-    const [browserPrefers, setBrowserPrefers] = useState<BrowserPrefers>(
-      matchBrowserPrefers('dark')?.matches ? 'dark' : 'light',
-    );
 
     return (
       <ThemeModeContext.Provider
@@ -134,11 +122,7 @@ const ThemeSwitcher: FC<ThemeSwitcherProps> = memo(
         {
           // Wait until after client-side hydration to show
           typeof window !== 'undefined' && (
-            <ThemeObserver
-              themeMode={themeMode}
-              setAppearance={setAppearance}
-              setBrowserPrefers={setBrowserPrefers}
-            />
+            <ThemeObserver themeMode={themeMode} setAppearance={setAppearance} />
           )
         }
         {children}
